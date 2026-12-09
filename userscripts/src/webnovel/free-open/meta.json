@@ -1,0 +1,12 @@
+{
+  "id": "webnovel-free-open",
+  "name": "Nghe Truyện: tự mở chương 0 Xu",
+  "namespace": "io.github.cozycode890.nghetruyen",
+  "version": "0.1.0",
+  "description": "Tự bấm mở các chương đã mua hoặc miễn phí (0 Xu) trên webnovel.vn mà không cần bật Tự động mở chương; không bao giờ tự mua chương mất Xu.",
+  "minApp": 1,
+  "files": [
+    "dom-utils.js",
+    "main.js"
+  ]
+}

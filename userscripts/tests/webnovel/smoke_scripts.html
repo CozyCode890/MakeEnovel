@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8"/>
+  <title>WebNovel Audio & Free-Open Smoke Test</title>
+</head>
+<body>
+  <pre id="out"></pre>
+  <script>
+    window.__SMOKE_ERRORS__ = [];
+    window.addEventListener('error', (e) => {
+      window.__SMOKE_ERRORS__.push(e.message || String(e.error || e));
+    });
+  </script>
+  <script src="../../dist/webnovel-audio.user.js"></script>
+  <script src="../../dist/webnovel-free-open.user.js"></script>
+  <script>
+    (async () => {
+      const results = [];
+      function check(name, cond, msg) {
+        results.push({ name, passed: Boolean(cond), error: cond ? '' : (msg || 'Assertion failed') });
+      }
+
+      check('Zero uncaught runtime errors on load', window.__SMOKE_ERRORS__.length === 0, window.__SMOKE_ERRORS__.join('; '));
+      check('webnovel-free-open exposes window.__wnFreeOpen API', Boolean(window.__wnFreeOpen && typeof window.__wnFreeOpen.unlockFreeUrl === 'function' && typeof window.__wnFreeOpen.parseUnlockButton === 'function'), 'Missing __wnFreeOpen API');
+
+      const passed = results.filter((r) => r.passed).length;
+      const failed = results.length - passed;
+      document.getElementById('out').textContent = JSON.stringify({ total: results.length, passed, failed, results }, null, 2);
+
+      if (location.hostname === '127.0.0.1') {
+        await fetch('/__smoke_report__', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ total: results.length, passed, failed, results })
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "webnovel-free-open",
+  "items": [
+    {
+      "key": "enabled",
+      "type": "bool",
+      "default": true,
+      "label": "Tự mở chương 0 Xu",
+      "help": "Tự động bấm mở chương hiển thị 0 Xu (đã mua hoặc miễn phí), kể cả khi tắt công tắc Tự động mở chương của web. Không bao giờ tự mua chương mất Xu."
+    },
+    {
+      "key": "toast",
+      "type": "bool",
+      "default": true,
+      "label": "Thông báo khi tự mở",
+      "help": "Hiện thông báo nhỏ sau khi tự bấm mở chương 0 Xu.",
+      "parent": "enabled"
+    },
+    {
+      "key": "audio.enabled",
+      "type": "bool",
+      "default": true,
+      "label": "Hỗ trợ khi nghe Audio",
+      "help": "Cho phép script nghe truyện tự mở chương 0 Xu kế tiếp khi chuyển chương hoặc Auto-Next.",
+      "parent": "enabled"
+    }
+  ]
+}

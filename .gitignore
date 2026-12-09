@@ -1,0 +1,27 @@
+# Dữ liệu truyện và tool kéo về: nặng, có bản quyền
+library/*
+!library/.gitkeep
+!library/README.md
+vendor/*
+!vendor/README.md
+
+# Khoá, cấu hình riêng
+.env
+*.key
+keys*.json
+secrets*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node
+node_modules/
+
+# Linh tinh
+.agy/
+*.log
+.DS_Store
+Thumbs.db

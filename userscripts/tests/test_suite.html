@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8"/>
+  <title>WebTruyenDich Ebook Exporter — Test Suite</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 20px; background: #f8fafc; color: #0f172a; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 8px; white-space: pre-wrap; }
+    .ok { color: #16a34a; font-weight: 700; }
+    .fail { color: #dc2626; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>WebTruyenDich Ebook Exporter — Test Suite</h1>
+  <div id="summary">Running...</div>
+  <pre id="output"></pre>
+  <pre id="epub-b64" style="display:none"></pre>
+
+  <!-- Simulated Astro island for UI & props extraction test -->
+  <astro-island
+    component-url="/_astro/EbookBuilder.D8So4u47.js"
+    props='{"novelId":[0,5353],"novelTitle":[0,"Lâm Cao Khải Minh"],"novelSlug":[0,"lam-cao-khai-minh"],"author":[0,"Xuy Ngưu Giả"],"description":[0,"Mô tả truyện thử nghiệm"],"locale":[0,"vi"],"defaultSourceId":[0,4],"defaultSourceName":[0,"69shuba"],"sources":[1,[[0,{"chapterCount":[0,3109],"sourceId":[0,4],"sourceName":[0,"69shuba"]}]]]}'>
+  </astro-island>
+
+  <script>
+    window.__MAKEENOVEL_TEST__ = true;
+  </script>
+  <script src="../dist/webtruyendich-ebook.user.js"></script>
+  <script>
+    (async () => {
+      const outEl = document.getElementById('output');
+      const sumEl = document.getElementById('summary');
+      const b64El = document.getElementById('epub-b64');
+      const lines = [];
+      let passed = 0;
+      let failed = 0;
+
+      function log(msg) {
+        lines.push(msg);
+        outEl.textContent = lines.join('\n');
+      }
+
+      function assert(cond, msg) {
+        if (!cond) throw new Error(msg || 'Assertion failed');
+      }
+
+      async function test(name, fn) {
+        try {
+          await fn();
+          passed += 1;
+          log(`[PASS] ${name}`);
+        } catch (err) {
+          failed += 1;
+          log(`[FAIL] ${name}: ${err && err.stack ? err.stack : err}`);
+        }
+      }
+
+      const NS = window.MakeEnovelNS;
+      const { ZipWriter, EpubBuilder, CacheStore, SiteApi, Downloader, UI } = NS || {};
+
+      await test('Bundle exposes all modules on MakeEnovelNS', () => {
+        assert(ZipWriter && EpubBuilder && CacheStore && SiteApi && Downloader && UI, 'Missing modules');
+      });
+
+      await test('SiteApi.detectPageMode detects /ebook, /novel, and 2/3-segment /chapter routes', () => {
+        const m1 = SiteApi.detectPageMode('/truyen/lam-cao-khai-minh/ebook');
+        assert(m1.mode === 'ebook' && m1.slug === 'lam-cao-khai-minh', 'ebook mode failed');
+        const m2 = SiteApi.detectPageMode('/truyen/lam-cao-khai-minh/');
+        assert(m2.mode === 'novel' && m2.slug === 'lam-cao-khai-minh', 'novel mode failed');
+        const m3 = SiteApi.detectPageMode('/truyen/lam-cao-khai-minh/chuong-1');
+        assert(m3.mode === 'chapter' && m3.slug === 'lam-cao-khai-minh' && m3.chapterSlug === 'chuong-1', '2-seg chapter failed');
+        const m4 = SiteApi.detectPageMode('/truyen/lam-cao-khai-minh/69shuba/chuong-1');
+        assert(m4.mode === 'chapter' && m4.slug === 'lam-cao-khai-minh' && m4.chapterSlug === 'chuong-1', '3-seg chapter failed');
+      });
+
+      await test('SiteApi.hasHumanPass and getTranslatorsForMode work as expected', () => {
+        const future = Math.floor(Date.now() / 1000) + 600;
+        const past = Math.floor(Date.now() / 1000) - 60;
+        assert(SiteApi.hasHumanPass(`foo=1; cf_pass_exp=${future}`) === true, 'future pass should be valid');
+        assert(SiteApi.hasHumanPass(`cf_pass_exp=${past}`) === false, 'past pass should be invalid');
+        assert(SiteApi.hasHumanPass('') === false, 'empty cookie should be invalid');
+
+        const freeModels = SiteApi.getTranslatorsForMode('reader', true).map((t) => t.id);
+        const keyModels = SiteApi.getTranslatorsForMode('reader', false).map((t) => t.id);
+        assert(freeModels.includes('gemini-3.8') && freeModels.includes('gemini-3.8-turbo'), 'free mode must include free models');
+        assert(!keyModels.includes('gemini-3.8') && keyModels.includes('gemini-4'), 'key mode must exclude free-only models');
+      });
+
+      await test('SiteApi.extractNovelProps unwraps Astro island props from DOM', () => {
+        const props = SiteApi.extractNovelProps(document);
+        assert(props && props.novelId === 5353, 'novelId mismatch');
+        assert(props.novelTitle === 'Lâm Cao Khải Minh', 'novelTitle mismatch');
+        assert(props.author === 'Xuy Ngưu Giả', 'author mismatch');
+        assert(props.sources.length === 1 && props.sources[0].sourceId === 4, 'sources mismatch');
+      });
+
+      await test('SiteApi.decodeTocRows filters locked and empty chapters', () => {
+        const rows = [
+          [1, 1, 'chuong-1', 'Chương 1', 12],
+          [2, 2, 'chuong-2', 'Chương 2', 5],
+          [3, 3, 'chuong-3', 'Chương 3', 0],
+          [4, 4, 'chuong-4', 'Chương 4', 4]
+        ];
+        const decoded = SiteApi.decodeTocRows(rows);
+        assert(decoded.length === 2, 'Expected 2 chapters');
+        assert(decoded[0].slug === 'chuong-1' && decoded[1].slug === 'chuong-4', 'Slug mismatch');
+      });
+
+      await test('SiteApi.parseStreamLines parses @@STATUS, strips [END], rejects short/error streams', () => {
+        const prose = 'Nội dung chương truyện dịch thử nghiệm dài hơn hai trăm ký tự. '.repeat(6);
+        const events = [];
+        const text = SiteApi.parseStreamLines(
+          `@@STATUS:{"event":"translating","key_info":"k1"}\n${prose}\n[END]`,
+          (e) => events.push(e)
+        );
+        assert(events.length === 1 && events[0].event === 'translating', 'Status event missing');
+        assert(text === prose.trim(), 'Prose mismatch');
+
+        let shortThrew = false;
+        try { SiteApi.parseStreamLines('Ngắn\n[END]'); } catch (_) { shortThrew = true; }
+        assert(shortThrew, 'Short content must throw');
+
+        const shortLegit = 'Hôm nay tác giả xin nghỉ phép một ngày, mai sẽ cập nhật bù hai chương cho các bạn đọc giả nhé!'.repeat(2);
+        const acceptedShort = SiteApi.parseStreamLines(`${shortLegit}\n[END]`, null, 50);
+        assert(acceptedShort === shortLegit, 'Custom minValidChars should accept legitimate short chapters');
+
+        let fatalOk = false;
+        try { SiteApi.parseStreamLines('[__STREAM_ERROR__]: ALL_KEYS_EXHAUSTED'); } catch (e) {
+          fatalOk = e.fatal === true && e.code === 'ALL_KEYS_EXHAUSTED';
+        }
+        assert(fatalOk, 'ALL_KEYS_EXHAUSTED must be fatal');
+      });
+
+      await test('CacheStore + Downloader batching, skip cached, retry transient, track failed, fatal stop', async () => {
+        const novelId = 99999;
+        const sourceId = 4;
+        const targetLang = 'vi';
+        await CacheStore.clearScope(novelId, sourceId, targetLang);
+
+        const makeContent = (n) => `Chương ${n}: ` + 'Đây là đoạn văn bản hợp lệ dài hơn 200 ký tự để kiểm tra cache và downloader. '.repeat(5);
+        await CacheStore.putChapter({ novelId, sourceId, targetLang, chapterUrl: 'c-1', seq: 1, title: 'Ch 1', content: makeContent(1) });
+        await CacheStore.putChapter({ novelId, sourceId, targetLang, chapterUrl: 'c-2', seq: 2, title: 'Ch 2', content: makeContent(2) });
+
+        const chapters = [1, 2, 3, 4, 5, 6].map((n) => ({ id: n, seq: n, slug: `c-${n}`, title: `Chương ${n}` }));
+        const hitUrls = [];
+        let c4First = true;
+
+        const res = await Downloader.runDownload({
+          novelId,
+          sourceId,
+          targetLang,
+          translator: 'gemini-4',
+          useMemory: true,
+          chapters,
+          skipCached: true,
+          batchSize: 2,
+          concurrency: 2,
+          maxRetries: 1,
+          baseDelayMs: 1,
+          cacheStore: CacheStore,
+          siteApi: {
+            async fetchChapterStream(payload) {
+              hitUrls.push(payload.chapter_url);
+              if (payload.chapter_url === 'c-4' && c4First) {
+                c4First = false;
+                throw new Error('Temp 503');
+              }
+              if (payload.chapter_url === 'c-5') {
+                throw new Error('Always fail');
+              }
+              return makeContent(Number(payload.chapter_url.split('-')[1]));
+            }
+          }
+        });
+
+        assert(res.status === 'completed_with_errors', `Expected completed_with_errors, got ${res.status}`);
+        assert(res.skippedCount === 2, `Expected 2 skipped, got ${res.skippedCount}`);
+        assert(res.completedCount === 3, `Expected 3 completed, got ${res.completedCount}`);
+        assert(res.failedCount === 1 && res.failedChapters[0].slug === 'c-5', 'Expected c-5 failed');
+        assert(!hitUrls.includes('c-1') && !hitUrls.includes('c-2'), 'Cached chapters hit API');
+
+        const summary = await CacheStore.getCachedSummary(novelId, sourceId, targetLang);
+        assert(summary.validCount === 5 && summary.maxSeq === 6, 'Summary mismatch');
+
+        // Fatal stop check
+        const fatalRes = await Downloader.runDownload({
+          novelId,
+          sourceId,
+          targetLang,
+          chapters: [{ id: 7, seq: 7, slug: 'c-7', title: 'Ch 7' }],
+          skipCached: false,
+          batchSize: 2,
+          concurrency: 1,
+          maxRetries: 2,
+          baseDelayMs: 1,
+          cacheStore: CacheStore,
+          siteApi: {
+            async fetchChapterStream() {
+              const e = new Error('Keys exhausted');
+              e.code = 'ALL_KEYS_EXHAUSTED';
+              e.fatal = true;
+              throw e;
+            }
+          }
+        });
+        assert(fatalRes.status === 'fatal' && fatalRes.fatalError.code === 'ALL_KEYS_EXHAUSTED', 'Fatal stop failed');
+
+        await CacheStore.clearScope(novelId, sourceId, targetLang);
+      });
+
+      await test('EpubBuilder creates valid PKZIP EPUB (DEFLATE + uncompressed mimetype + JPEG cover) and TXT', async () => {
+        const fakeJpeg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xFF, 0xD9]);
+        const sampleChapters = [
+          { seq: 1, title: 'Chương 1: <Mở đầu> & "Thử"', content: 'Đoạn 1 <tag> & ký tự.\n\nĐoạn 2.' },
+          { seq: 2, title: 'Chương 2: Tiếp theo', content: 'Đoạn A<br/>Đoạn B.' }
+        ];
+        const { bytes } = await EpubBuilder.buildEpub({
+          novelId: 5353,
+          title: 'Lâm Cao Khải Minh',
+          author: 'Xuy Ngưu Giả',
+          description: 'Mô tả',
+          lang: 'vi',
+          chapters: sampleChapters,
+          coverBytes: fakeJpeg
+        });
+
+        // Verify PKZIP magic and uncompressed mimetype at entry 0
+        assert(bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04, 'Bad PKZIP header');
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const method0 = dv.getUint16(8, true);
+        const nameLen0 = dv.getUint16(26, true);
+        const name0 = new TextDecoder().decode(bytes.subarray(30, 30 + nameLen0));
+        const body0 = new TextDecoder().decode(bytes.subarray(30 + nameLen0, 30 + nameLen0 + 20));
+        assert(method0 === 0, 'mimetype must be STORE (method 0)');
+        assert(name0 === 'mimetype' && body0 === 'application/epub+zip', 'mimetype entry invalid');
+
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        b64El.textContent = btoa(bin);
+
+        const { text } = EpubBuilder.buildTxt({ title: 'Lâm Cao Khải Minh', author: 'Xuy Ngưu Giả', chapters: sampleChapters });
+        assert(text.includes('Lâm Cao Khải Minh') && !text.includes('<br/>'), 'TXT build invalid');
+      });
+
+      await test('Downloader Reader Cache mode tracks HIT/MISS, adapts 429 countdown, and pauses on 403 CAPTCHA', async () => {
+        const novelId = 88888;
+        const sourceId = 4;
+        const targetLang = 'vi';
+        await CacheStore.clearScope(novelId, sourceId, targetLang);
+
+        const makeContent = (n) => `Chương ${n}: ` + 'Nội dung bản dịch Reader Cache đủ dài hơn hai trăm ký tự để kiểm tra HIT và MISS. '.repeat(5);
+        const chapters = [1, 2, 3].map((n) => ({ id: n, seq: n, slug: `rc-${n}`, title: `Chương ${n}` }));
+        let rateLimitedOnce = true;
+        const countdownTicks = [];
+
+        const res = await Downloader.runDownload({
+          apiMode: 'reader',
+          isFree: true,
+          novelId,
+          sourceId,
+          targetLang,
+          translator: 'gemini-3.8',
+          useMemory: true,
+          chapters,
+          skipCached: true,
+          batchSize: 5,
+          concurrency: 1,
+          maxRetries: 2,
+          hitDelayMs: 1,
+          retryBufferSec: 0,
+          countdownStepMs: 10,
+          cacheStore: CacheStore,
+          onWaitCountdown: (sec) => { if (sec > 0) countdownTicks.push(sec); },
+          siteApi: {
+            async fetchChapterReaderStream(payload) {
+              if (payload.chapter_url === 'rc-1') {
+                return { content: makeContent(1), cacheStatus: 'HIT' };
+              }
+              if (payload.chapter_url === 'rc-2' && rateLimitedOnce) {
+                rateLimitedOnce = false;
+                const e = new Error('Too Many Requests');
+                e.status = 429;
+                e.retryAfterSec = 0.03;
+                e.fatal = false;
+                throw e;
+              }
+              if (payload.chapter_url === 'rc-2') {
+                return { content: makeContent(2), cacheStatus: 'MISS' };
+              }
+              const ce = new Error('CAPTCHA required');
+              ce.status = 403;
+              ce.code = 'CAPTCHA_REQUIRED';
+              ce.captchaRequired = true;
+              ce.fatal = true;
+              throw ce;
+            }
+          }
+        });
+
+        assert(res.status === 'captcha_required', `Expected captcha_required, got ${res.status}`);
+        assert(res.cacheHitCount === 1 && res.cacheMissCount === 1, `Expected 1 HIT + 1 MISS, got ${res.cacheHitCount}/${res.cacheMissCount}`);
+        assert(res.captchaChapter && res.captchaChapter.slug === 'rc-3', 'captchaChapter should be rc-3');
+        assert(countdownTicks.length > 0, '429 retry_after must trigger countdown');
+
+        await CacheStore.clearScope(novelId, sourceId, targetLang);
+      });
+
+      await test('UI renders Shadow DOM floating bubble, dual mode toggle, and dynamic is_free models', () => {
+        const props = SiteApi.extractNovelProps(document);
+        UI.mountEbookApp(props, { mode: 'chapter', slug: 'lam-cao-khai-minh', chapterSlug: 'chuong-1' });
+        const host = document.getElementById('wtd-ebook-exporter-host');
+        assert(host && host.shadowRoot, 'Shadow host missing');
+        const pill = host.shadowRoot.querySelector('#wtd-pill-btn');
+        const backdrop = host.shadowRoot.querySelector('.wtd-backdrop');
+        assert(pill && backdrop, 'Bubble or modal missing');
+        assert(backdrop.classList.contains('is-hidden'), 'Modal should start hidden');
+        pill.click();
+        assert(!backdrop.classList.contains('is-hidden'), 'Clicking bubble should open centered modal');
+        const title = host.shadowRoot.querySelector('#wtd-book-title').textContent;
+        assert(title === 'Lâm Cao Khải Minh', 'Modal title mismatch');
+
+        // On chapter page, Reader Cache must be active by default
+        const readerBtn = host.shadowRoot.querySelector('[data-api-mode="reader"]');
+        assert(readerBtn.classList.contains('is-active'), 'Reader Cache should be default on chapter page');
+
+        // Toggling is_free updates translator options
+        const isFreeChk = host.shadowRoot.querySelector('#wtd-is-free');
+        const transSel = host.shadowRoot.querySelector('#wtd-translator');
+        if (!isFreeChk.checked) {
+          isFreeChk.checked = true;
+          isFreeChk.dispatchEvent(new Event('change'));
+        }
+        const freeOpts = Array.from(transSel.options).map((o) => o.value);
+        assert(freeOpts.includes('gemini-3.8'), 'gemini-3.8 should appear when is_free is checked');
+
+        isFreeChk.checked = false;
+        isFreeChk.dispatchEvent(new Event('change'));
+        const keyOpts = Array.from(transSel.options).map((o) => o.value);
+        assert(!keyOpts.includes('gemini-3.8'), 'gemini-3.8 should hide when is_free is unchecked');
+
+        // Verify persisted failedChapters stays visible across Reader Cache <-> Ebook API toggle and remount
+        localStorage.setItem('wtd_epub_failed_v1:5353:4:vi', JSON.stringify([
+          { id: 429, seq: 429, slug: 'c-429', title: 'Chương 429', lastError: 'Stream error' },
+          { id: 598, seq: 598, slug: 'c-598', title: 'Chương 598', lastError: 'Short' }
+        ]));
+        UI.mountEbookApp(props, { mode: 'chapter', slug: 'lam-cao-khai-minh', chapterSlug: 'chuong-1' });
+        const host2 = document.getElementById('wtd-ebook-exporter-host');
+        const retryBtn = host2.shadowRoot.querySelector('#wtd-retry-failed-btn');
+        assert(!retryBtn.classList.contains('wtd-hidden') && retryBtn.textContent.includes('(2)'), 'Retry button must restore 2 persisted failed chapters');
+        host2.shadowRoot.querySelector('[data-api-mode="ebook"]').click();
+        assert(!retryBtn.classList.contains('wtd-hidden') && retryBtn.textContent.includes('(2)'), 'Retry button must persist after switching to Ebook API');
+        host2.shadowRoot.querySelector('[data-api-mode="reader"]').click();
+        assert(!retryBtn.classList.contains('wtd-hidden') && retryBtn.textContent.includes('(2)'), 'Retry button must persist after switching back to Reader Cache');
+        localStorage.removeItem('wtd_epub_failed_v1:5353:4:vi');
+      });
+
+      sumEl.textContent = `RESULT: ${passed} passed, ${failed} failed`;
+      sumEl.className = failed === 0 ? 'ok' : 'fail';
+      document.title = failed === 0 ? 'TESTS_PASSED' : 'TESTS_FAILED';
+
+      if (location.hostname === '127.0.0.1') {
+        try {
+          await fetch('/_report', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              summary: sumEl.textContent,
+              passed,
+              failed,
+              output: lines.join('\n'),
+              epubBase64: b64El.textContent || ''
+            })
+          });
+        } catch (_) {}
+      }
+    })();
+  </script>
+</body>
+</html>

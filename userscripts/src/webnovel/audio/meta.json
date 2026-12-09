@@ -1,0 +1,24 @@
+{
+  "id": "webnovel-audio",
+  "name": "Nghe Truyện: audio webnovel.vn",
+  "namespace": "io.github.cozycode890.nghetruyen",
+  "version": "0.2.2",
+  "description": "Sửa trình phát audio của webnovel.vn: chuyển chương liền mạch, tô sáng đúng dòng, tự cuộn, chạm dòng để nghe, menu tốc độ, nhớ vị trí, điều khiển trên màn hình khoá.",
+  "minApp": 1,
+  "modules": [
+    "highlight.js",
+    "autonext.js",
+    "follow.js",
+    "speed-ui.js",
+    "speed.js",
+    "recover.js",
+    "tap-to-listen.js",
+    "resume.js",
+    "mediasession.js",
+    "hide-app-banner.js"
+  ],
+  "coreFiles": [
+    "core.js",
+    "core-player.js"
+  ]
+}
